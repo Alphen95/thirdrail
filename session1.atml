@@ -1,0 +1,7 @@
+[map] leninsk
+[consist] defaultpack|c_ES01_grn 71 1 -1 2 3
+[consist] defaultpack|c_ES01_grn 27 1  1 2 3
+[consist] defaultpack|c_ES01_grn  5 1  1 3 2
+[consist] defaultpack|c_ES01_brd 17 1  1 3 2
+[consist] defaultpack|c_ES01_blu 41 1  1 1 2
+[consist] defaultpack|c_ES01_blu 39 1 -1 2 1

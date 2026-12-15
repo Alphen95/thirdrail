@@ -1,0 +1,7 @@
+verbose 0
+fps 1
+-sw 1536
+-sh 1152
+rscale 100
+-mdist 960
+vol 0

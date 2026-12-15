@@ -1,0 +1,7 @@
+[name] defaultpack
+[texture] sprites.png walls
+[texture] flats.png flats
+[texture] skybox.png skybox
+[lTexture] livery.png 0
+[map] world.amf leninsk walls flats skybox
+[data] physinfo.atml
