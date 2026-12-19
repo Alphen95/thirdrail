@@ -129,6 +129,7 @@ SDL_Texture* loadTexture(SDL_Renderer* r, string path) {
 }
 
 inline Uint32 getPixel(SDL_Surface* source, int x, int y) {
+    if (x < 0 || y < 0) return 0x00000000;
     const Uint32* pixels = (const Uint32*)source->pixels;
     const int pitch = source->pitch / sizeof(Uint32);
     return pixels[y * pitch + x];
@@ -169,13 +170,19 @@ struct line_definer {
     // здесь должен быть параметр, но мне его лень добавлять. fixme 1
 };
 
+struct sectorPart {
+    int z;
+    int x = 0;
+    int y = 0;
+    int w = 0;
+    int h = 0;
+    int dx = 0;
+    int dy = 0;
+};
+
 struct sector {
-    int fh;
-    int fx = 0;
-    int fy = 0;
-    int ch;
-    int cx = 0;
-    int cy = 0;
+    bool defined = false;
+    sectorPart f, c;
 };
 
 struct bogey {
@@ -439,6 +446,8 @@ public:
     double point2[2];
     int zpos;
     int height;
+    int frontSec = -1;
+    int backSec = -1;
     SDL_Rect tmap; // rect-ified texture as tiles now can be non-square (yippie)
     bool tile        = true; // tilemode
     bool transparent = false;
@@ -1091,6 +1100,9 @@ struct slice
     int texID;
     int zpos;
     int height;
+    int fSec;
+    int bSec;
+    bool norm;
     bool draw;
     bool transparent;
     bool twosided;
@@ -1098,13 +1110,21 @@ struct slice
     int link;
 };
 
-bool slice_comp(const slice &a, const slice &b)
-{
-    return -a.dist < -b.dist;
+long long ka, kb;
+
+bool slice_comp(const slice &a, const slice &b) {
+    ka = round(a.dist * 1000);
+    kb = round(b.dist * 1000);
+    if (ka != kb) return ka > kb;
+
+    if (!a.norm) return true;
+    if (!b.norm) return false;
+    return ka > kb; // was ai'd. now so far removed from ai so yea
 }
 
-tuple<double, double> intersect(double line1[3], double line2[3], double point1[2], double point2[2], int tX, int tY)
+tuple<double, double> intersect(double line1[3], double line2[3], double point1[2], double point2[2], int tX, int tY, double tol = 0.1)
 {
+    //tol = 0.1;
     double a1 = line1[0], b1 = line1[1], c1 = line1[2];
     double a2 = line2[0], b2 = line2[1], c2 = line2[2];
 
@@ -1117,10 +1137,10 @@ tuple<double, double> intersect(double line1[3], double line2[3], double point1[
         // << " " <<
         if (tilesize*tX-4 < cx && cx < tilesize*tX+tilesize+4 &&
             tilesize*tY-4 < cy && cy < tilesize*tY+tilesize+4 &&
-            min(point1[0],point2[0])-0.1 <= cx &&
-            max(point1[0],point2[0])+0.1 >= cx &&
-            min(point1[1],point2[1])-0.1 <= cy &&
-            max(point1[1],point2[1])+0.1 >= cy)
+            min(point1[0],point2[0])-tol <= cx &&
+            max(point1[0],point2[0])+tol >= cx &&
+            min(point1[1],point2[1])-tol <= cy &&
+            max(point1[1],point2[1])+tol >= cy)
             {
                 return {cx, cy};
             }
@@ -1154,6 +1174,72 @@ bool collide(double a1, double b1, double c1, double line2[3], double point11[2]
         else return 0;
     }
     else return 0;
+}
+
+int findSectorPrecise(double px, double py, const vector<Linedef> &lines, const vector<vector<int>> &tilemap){ // brazenly with some adjustments. because i'm extremely lazy.
+    int bX = (int)floor(px / tilesize);
+    int bY = (int)floor(py / tilesize);
+    double bestDist = 1e18;
+    int bestSector = -1;
+
+    for (int dx = -2; dx <= 2; dx++) {
+        for (int dy = -2; dy <= 2; dy++) {
+            int tx = bX + dx, ty = bY + dy;
+            if (tx < 0 || tx >= tilemapW || ty < 0 || ty >= tilemapH) continue;
+
+            for (int id : tilemap[tx + ty * tilemapW]) {
+                const Linedef& ln = lines[id];
+
+                double vx = ln.point2[0] - ln.point1[0];
+                double vy = ln.point2[1] - ln.point1[1];
+                double len2 = vx*vx + vy*vy;
+                if (len2 < 1e-9) continue;
+
+                double t = ((px - ln.point1[0])*vx + (py - ln.point1[1])*vy) / len2;
+                if (t < 0) t = 0;
+                if (t > 1) t = 1;
+                double cx = ln.point1[0] + t*vx;
+                double cy = ln.point1[1] + t*vy;
+                double d  = dist(px - cx, py - cy);
+
+                if (d < bestDist) {
+                    double side = ln.line[0]*px + ln.line[1]*py + ln.line[2];
+                    int sec = (side > 0) ? ln.frontSec : ln.backSec;
+                    if (sec > 0) {
+                        bestDist   = d;
+                        bestSector = sec;
+                    }
+                }
+            }
+        }
+    }
+    return bestSector;
+};
+
+void sectorDraw(Uint32* fb, int& fbW, SDL_Surface* flats, int& line, int& target, int& frameH,
+                sectorPart& sec, double rdBase,
+                double& posX, double& posY, double& diffX, double& diffY, int x) {
+    int texX, texY, floorX, floorY;
+    int mod = sgn(target-line);
+    double rowDistance;
+    Uint32 color;
+    while (target != line && line >= 0 && line < frameH) {
+        rowDistance = rdBase / int(abs(frameH/2 - line));
+        floorX = (posX + rowDistance * diffX);
+        floorY = (posY + rowDistance * diffY);
+
+        texX = int(sec.dy + floorX)%sec.h;
+        texY = int(sec.dx + floorY)%sec.w;
+
+        color = getPixel(flats,
+            sec.x + texY,
+            sec.y - texX + sec.h - 1);
+        if ((color & 0x00FFFFFFu) != FLATS_COLORKEY) {
+            fb[line * fbW + x] = fadepixel(color, rowDistance);
+        }
+
+        line+=mod;
+    }
 }
 
 int main(int argc, char* argv[])
@@ -1280,8 +1366,8 @@ int main(int argc, char* argv[])
     blockOccupation.push_back(false);
 
     vector<vector<int>>  tilemap(tilemapW*tilemapH, vector<int>());
-    vector<sector>       sectors(tilemapW*tilemapH);
-    vector<mapSignal>    signalMap(tilemapW*tilemapH);
+    vector<sector> sectors(1024);
+    vector<mapSignal>          signalMap(tilemapW*tilemapH);
 
     vector<objDefiner> car_presets;
     map<string, physDefiner> phys_info;
@@ -1568,15 +1654,12 @@ int main(int argc, char* argv[])
                             int wrap, trans, twosided;
                             worldfile >> temp_ld.point1[0] >> temp_ld.point1[1];
                             worldfile >> temp_ld.point2[0] >> temp_ld.point2[1];
+                            //temp_ld.point1[0]+=1; temp_ld.point1[1]+=1;
+                            //temp_ld.point2[0]+=1; temp_ld.point2[1]+=1;
 
-                            worldfile >> temp_ld.zpos >> temp_ld.height;
+                            worldfile >> temp_ld.zpos >> temp_ld.height >> temp_ld.frontSec >> temp_ld.backSec;
 
                             worldfile >> temp_ld.tmap.x >> temp_ld.tmap.y >> temp_ld.tmap.w >> temp_ld.tmap.h;
-
-                            if (temp_ld.tmap.w == 0 || temp_ld.tmap.h == 0) {
-                                cout << "Uninitialised textures at line " << lineid << endl;
-                                return 1;
-                            }
 
                             worldfile >> temp_ld.texOffset >> wrap >> trans >> twosided;
                             temp_ld.tile = wrap > 0;
@@ -1665,16 +1748,20 @@ int main(int argc, char* argv[])
                             tracks.push_back(temp);
                         }
 
-                        if (fileDelitimiter == "[tiles]")
+                        if (fileDelitimiter == "[sectors]")
                         {
-                            int wx, wy, fh, fx, fy, ch, cx, cy;
+                            int sid;
+                            sectorPart tSPf, tSPc;
                             while (true) {
-                                worldfile >> wx >> wy >> fh >> fx >> fy >> ch >> cx >> cy;
-                                if (wx < 0 || wy < 0) break;
-
-                                if (0 <= wx && wx < tilemapW && 0 <= wy && wy <= tilemapH) {
-                                    sectors[wx+wy*tilemapW] = {fh, fx, fy, ch, cx, cy};
-                                }
+                                worldfile >> sid;
+                                if (sid < 0) break;
+                                worldfile >> tSPf.z >> tSPc.z;
+                                worldfile >> tSPf.x >> tSPf.y >> tSPf.w >> tSPf.h >> tSPf.dx >> tSPf.dy;
+                                worldfile >> tSPc.x >> tSPc.y >> tSPc.w >> tSPc.h >> tSPc.dx >> tSPc.dy;
+                                tSPc.z += tSPf.z;
+                                sectors[sid].defined = true;
+                                sectors[sid].f = tSPf;
+                                sectors[sid].c = tSPc;
                             }
                         }
 
@@ -1717,6 +1804,9 @@ int main(int argc, char* argv[])
                 worldfile.close();
 
                 cout << "Successfully loaded " << mapname << endl;
+            }
+            else if (delimiter == "[pos]") {
+                session >> posX >> posY;
             }
             else if (delimiter == "[consist]") {
                 session >> mapname >> trackID;
@@ -1874,24 +1964,29 @@ int main(int argc, char* argv[])
 
                             Linedef& ln = lines[line_id];
 
-                            auto [cx, cy] = intersect(line1, ln.line, ln.point1, ln.point2, ray_bX, ray_bY);
+                            auto [cx, cy] = intersect(line1, ln.line, ln.point1, ln.point2, ray_bX, ray_bY,
+                                                        min(0.1,max(1e-6, pdist / 100.0 / dispD)));
+
 
                             if (flag && !isnan(cx) && (cx-posX) * rvecX + (cy-posY) * rvecY > 0.001) {
 
                                 dc = dist(ln.point2[0]-cx, ln.point2[1]-cy);
                                 dl = dist(ln.point1[0]-ln.point2[0], ln.point1[1]-ln.point2[1]);
-                                int vertid;
+                                int vertid = 0;
 
-                                if (ln.tile) vertid =int(ln.tmap.w+dc+ln.texOffset)%ln.tmap.w;
-                                else vertid = min(int(dc/dl*ln.tmap.w), ln.tmap.w-1);
+                                if (ln.tmap.w != 0) {
+                                    if (ln.tile) vertid =int(ln.tmap.w+dc+ln.texOffset)%ln.tmap.w;
+                                    else vertid = min(int(dc/dl*ln.tmap.w), ln.tmap.w-1);
+                                }
 
                                 if (signals[ln.signalled].trip) vertid += ln.tmap.w;
 
                                 double temp_dist = abs(mod_vecX*dist(posX-cx, posY-cy));
-                                bool draw = (rvecX*ln.line[0] + rvecY*ln.line[1] < 0) || ln.twosided;
+                                bool norm = (rvecX*ln.line[0] + rvecY*ln.line[1] < 0);
+                                bool draw = norm || ln.twosided;
 
-                                slices.push_back(slice {temp_dist, 0, ln.zpos, ln.height, draw, ln.transparent, ln.twosided, {
-                                    ln.tmap.x+vertid, ln.tmap.y, 1, ln.tmap.h}, -1});
+                                if (norm) slices.push_back(slice {temp_dist, 0, ln.zpos, ln.height, ln.frontSec, ln.backSec, norm, draw, ln.transparent, ln.twosided, {ln.tmap.x+vertid, ln.tmap.y, 1, ln.tmap.h}, -1});
+                                else slices.push_back(slice {temp_dist, 0, ln.zpos, ln.height, ln.backSec, ln.frontSec, norm, draw, ln.transparent, ln.twosided, {ln.tmap.x+vertid, ln.tmap.y, 1, ln.tmap.h}, -1});
                             }
 
                         }
@@ -1906,23 +2001,26 @@ int main(int argc, char* argv[])
                         for (int line_id = 0; line_id < size(objects[obj_id].point_definitions); line_id++) {
                             Linedef& ln = objects[obj_id].lines[line_id];
 
-                            auto [cx, cy] = intersect(line1, ln.line, ln.point1, ln.point2, ray_bX, ray_bY);
+                            auto [cx, cy] = intersect(line1, ln.line, ln.point1, ln.point2, ray_bX, ray_bY,
+                                                        min(0.5,max(0.1, pdist * 1.5 / dispD)));
 
                             if (!isnan(cx) && (cx-posX) * rvecX + (cy-posY) * rvecY > 0.001) {
 
                                 dc = dist(ln.point2[0]-cx, ln.point2[1]-cy);
                                 dl = dist(ln.point1[0]-ln.point2[0], ln.point1[1]-ln.point2[1]);
-                                int vertid;
+                                int vertid = 0;
 
-                                if (ln.tile) vertid =int(ln.tmap.w+dc)%ln.tmap.w;
-                                else vertid = min(int(dc/dl*ln.tmap.w), ln.tmap.w-1);
+                                if (ln.tmap.w != 0) {
+                                    if (ln.tile) vertid =int(ln.tmap.w+dc+ln.texOffset)%ln.tmap.w;
+                                    else vertid = min(int(dc/dl*ln.tmap.w), ln.tmap.w-1);
+                                }
 
                                 double temp_dist = abs(mod_vecX*dist(posX-cx, posY-cy));
-                                bool draw = (rvecX*ln.line[0] + rvecY*ln.line[1] < 0);
+                                bool norm = (rvecX*ln.line[0] + rvecY*ln.line[1] < 0);
+                                bool draw = norm || ln.twosided;
 
-                                slices.push_back(slice {temp_dist, objects[obj_id].textureID,
-                                    ln.zpos, ln.height, draw, true, false, {
-                                    ln.tmap.x+vertid, ln.tmap.y+ln.tmap.h*ln.drawOffset, 1, ln.tmap.h}, objects[obj_id].link});
+                                if (norm) slices.push_back(slice {temp_dist, 0, ln.zpos, ln.height, ln.frontSec, ln.backSec, norm, draw, true, false, {ln.tmap.x+vertid, ln.tmap.y+ln.tmap.h*ln.drawOffset, 1, ln.tmap.h}, objects[obj_id].link});
+                                else slices.push_back(slice {temp_dist, 0, ln.zpos, ln.height, ln.backSec, ln.frontSec, norm, draw, true, false, {ln.tmap.x+vertid, ln.tmap.y+ln.tmap.h*ln.drawOffset, 1, ln.tmap.h}, objects[obj_id].link});
                             }
                         }
                     }
@@ -1971,147 +2069,54 @@ int main(int argc, char* argv[])
 
             //cout << "line " << x <<" raycast good\n";
 
-            int floor_line = frameH/2+1, floor_target = frameH/2, floor_final = frameH/2;
-            int floor_height = 0;
-            int ceil_line = frameH/2-1, ceil_target = frameH/2, ceil_final = frameH/2;
-            int ceil_height = 64;
-            bool ceilundef = true, floorundef = true;
+            int floor_line = frameH/2+1, floor_target = frameH/2, floor_final = frameH/2, floor_height;
+            int ceil_line = frameH/2-1, ceil_target = frameH/2, ceil_final = frameH/2, ceil_height;
+            double secTS, secBS;
+
+            double last_dist = 100000;
+            int last_sec = -1;
 
             double diffX = (rayDirX1 - rayDirX0) * x / dispW + rayDirX0;
             double diffY = (rayDirY1 - rayDirY0) * x / dispW + rayDirY0;
             double rowDistance, floorX, floorY;
             int bfX, bfY, r, g, b;
-
-            int j = 480;
-            while (j > 0 && (ceilundef || floorundef)) {
-
-                bfX = (posX + j * diffX) / tilesize;
-                bfY = (posY + j * diffY) / tilesize;
-
-                if (floorundef) {
-                        if (-1 < bfX && bfX < tilemapW && -1 < bfY && bfY < tilemapH) {
-                                s = sectors[bfX+bfY*tilemapW];
-                                if (s.fx || s.fy) {
-                                    floor_height = s.fh;
-                                    floorundef = false;
-                                }
-                        }
-                }
-                if (ceilundef) {
-                        if (-1 < bfX && bfX < tilemapW && -1 < bfY && bfY < tilemapH) {
-                                s = sectors[bfX+bfY*tilemapW];
-                                if (s.cx || s.cy) {
-                                    ceil_height = s.ch;
-                                    ceilundef = false;
-                                }
-                        }
-                }
-
-                j -= 960;
-            }
-
             stable_sort(slices.begin(), slices.end(), slice_comp);
 
             for (int i = 0; i < size(slices); i++)
             {
-                double top_scale = (slices[i].zpos+slices[i].height-posZ)/32.0;
-                int top_height = frameH/2 - (furthestDist / 2 / slices[i].dist)*top_scale;
-                double low_scale = (slices[i].zpos - posZ)/32.0;
-                int low_height = frameH/2 - (furthestDist / 2 / slices[i].dist)*low_scale;
-                int height = low_height - top_height;
 
-                if (slices[i].twosided) {
-                    floor_target = low_height;
-                    ceil_target = top_height;
-                }
-                else {
-                    floor_target = top_height;
-                    ceil_target = low_height;
-                }
+                if (slices[i].bSec > 0) last_sec = slices[i].bSec;
+                if (last_sec != -1 && sectors[last_sec].defined) {
+                    secBS = (sectors[last_sec].f.z-posZ)/32.0;
+                    floor_line   = frameH/2 - (furthestDist / 2.0 / (1e-6+last_dist))*secBS;
+                    floor_target = frameH/2 - (furthestDist / 2.0 / (1e-6+slices[i].dist))*secBS;
+                    floor_height = sectors[last_sec].f.z;
+
+                    secTS = (sectors[last_sec].c.z-posZ)/32.0;
+                    ceil_line   = frameH/2 - (furthestDist / 2.0 / (1e-6+last_dist))*secTS;
+                    ceil_target = frameH/2 - (furthestDist / 2.0 / (1e-6+slices[i].dist))*secTS;
+                    ceil_height = sectors[last_sec].c.z;
+
+                    if (sectors[last_sec].c.w != 0)
+                        sectorDraw(fb, fbPitch, flats, ceil_line, ceil_target, frameH,
+                           sectors[last_sec].c, abs(posZ-sectors[last_sec].c.z)/32.0 * (furthestDist / 2.0),
+                           posX, posY, diffX, diffY, x);
 
 
-                if (slices[i].draw)
-                {
-                    if (top_height < frameH/2) floor_target = frameH/2-(furthestDist/2/slices[i].dist)*(floor_height-posZ)/32.0;
-                    else if (!slices[i].transparent) floor_height = slices[i].zpos+slices[i].height;
-
-                    if (low_height > frameH/2) ceil_target =  frameH/2-(furthestDist/2/slices[i].dist)*(ceil_height -posZ)/32.0;
-                    else if (!slices[i].transparent) ceil_height = slices[i].zpos;
-
-                }
-                else
-                {
-                    if (top_height < frameH/2) floor_target = frameH-top_height;
-                    else if (!slices[i].transparent) floor_height = slices[i].zpos;
-
-                    if (low_height > frameH/2) ceil_target = frameH-low_height;
-                    else if (!slices[i].transparent) ceil_height = slices[i].zpos+slices[i].height;
-                }
-                if (frameH/2+1 != floor_line) floor_line -= 1;
-                if (frameH/2-1 != ceil_line) ceil_line += 1;
-
-                while (frameH/2 < floor_line && floor_line <= floor_target && floor_line < frameH)
-                {
-                    //cout << floor_height << endl;
-                    int p = abs(frameH/2 - floor_line);
-                    rowDistance = (posZ-floor_height)/32.0 * (furthestDist / 2.0) / p;
-                    floorX = (posX + rowDistance * diffX);
-                    floorY = (posY + rowDistance * diffY);
-                    bfX = floorX / tilesize;
-                    bfY = floorY / tilesize;
-
-                    if (-1 < bfX && bfX < tilemapW && -1 < bfY && bfY < tilemapH)
-                    {
-                        s = sectors[bfX+bfY*tilemapW];
-                        if (s.fx || s.fy) {
-                            int texX = int(floorX)%32;
-                            int texY = int(floorY)%32;
-
-                            Uint32 color = getPixel(flats,
-                                32*s.fx + texX,
-                                32*s.fy + texY);
-                            if ((color & 0x00FFFFFFu) != FLATS_COLORKEY) {
-                                int fby = floor_line;
-                                if (fby >= 0 && fby < frameH)
-                                    fb[fby * fbPitch + x] = fadepixel(color, rowDistance);
-                            }
-                        }
-                    }
-
-                    floor_line++;
-                }
-
-                while (frameH/2+1 > ceil_line && ceil_line >= ceil_target && ceil_line > -2) {
-                    int p = abs(frameH/2-ceil_line);
-                    rowDistance = (ceil_height - posZ)/32.0 * (furthestDist / 2.0) / p;
-                    floorX = (posX + rowDistance * diffX);
-                    floorY = (posY + rowDistance * diffY);
-                    bfX = floorX / tilesize;
-                    bfY = floorY / tilesize;
-
-                    if (-1 < bfX && bfX < tilemapW && -1 < bfY && bfY < tilemapH) {
-                        s = sectors[bfX+bfY*tilemapW];
-                        if (s.cx || s.cy) {
-                            int texX = int(floorX)%32;
-                            int texY = int(floorY)%32;
-
-                            Uint32 color = getPixel(flats,
-                                32*s.cx + texX,
-                                32*s.cy + texY);
-                            if ((color & 0x00FFFFFFu) != FLATS_COLORKEY) {
-                                int fby = ceil_line;
-                                if (fby >= 0 && fby < frameH)
-                                    fb[fby * fbPitch + x] = fadepixel(color, rowDistance);
-                            }
-                        }
-                    }
-
-                    ceil_line--;
+                    if (sectors[last_sec].f.w != 0)
+                        sectorDraw(fb, fbPitch, flats, floor_line, floor_target, frameH,
+                           sectors[last_sec].f, abs(posZ-sectors[last_sec].f.z)/32.0 * (furthestDist / 2.0),
+                           posX, posY, diffX, diffY, x);
                 }
 
 
+                if (slices[i].draw && slices[i].source.h > 0 && slices[i].source.w > 0) {
 
-                if (slices[i].draw) {
+                    double top_scale = (slices[i].zpos+slices[i].height-posZ)/32.0;
+                    int top_height = frameH/2 - (furthestDist / 2 / slices[i].dist)*top_scale;
+                    double low_scale = (slices[i].zpos - posZ)/32.0;
+                    int low_height = frameH/2 - (furthestDist / 2 / slices[i].dist)*low_scale;
+                    int height = low_height - top_height;
                     top_height-=2;
                     low_height+=2;
                     height = low_height - top_height;
@@ -2149,100 +2154,32 @@ int main(int argc, char* argv[])
                         }
                         targ += step;
                     }
-
-
-                    if (low_height > frameH/2) {
-                        if (!slices[i].transparent || slices[i].twosided) floor_height = slices[i].zpos;
-                        floor_line = low_height;
-                    }
-
-                    if (top_height < frameH/2) {
-                        if (!slices[i].transparent || slices[i].twosided) ceil_height = slices[i].zpos + slices[i].height;
-                        if (slices[i].zpos + slices[i].height == ceil_height) ceil_line = top_height;
-                    }
-
-                    if (slices[i].transparent) {
-                        floor_line-=2;
-                        ceil_line +=2;
-                    }
-
-                    //ceil_line++;
-
                 }
-                else {
-                    if (top_height > frameH/2 && !slices[i].transparent) {
-                        floor_height = slices[i].zpos + slices[i].height;
-                        floor_line = top_height;
-                    }
-
-                    if (low_height < frameH/2 && !slices[i].transparent) {
-                        ceil_height = slices[i].zpos;
-                        ceil_line = low_height;
-                    }
-                }
+                last_dist = slices[i].dist;
+                if (slices[i].fSec > 0) last_sec = slices[i].fSec;
             }
 
+            if (last_sec != -1 && sectors[last_sec].defined) {
+                secBS = (sectors[last_sec].f.z-posZ)/32.0;
+                floor_line   = frameH/2 - (furthestDist / 2.0 / (1e-6+last_dist))*secBS;
+                floor_target = frameH;
 
-            while (frameH/2 < floor_line && floor_line < frameH)
-            {
-                //cout << floor_height << endl;
-                int p = abs(frameH/2 - floor_line);
-                rowDistance = (posZ-floor_height)/32.0 * (furthestDist / 2.0) / p;
-                floorX = (posX + rowDistance * diffX);
-                floorY = (posY + rowDistance * diffY);
-                bfX = floorX / tilesize;
-                bfY = floorY / tilesize;
+                secTS = (sectors[last_sec].c.z-posZ)/32.0;
+                ceil_line   = frameH/2 - (furthestDist / 2.0 / (1e-6+last_dist))*secTS;
+                ceil_target = 0;
 
-                if (-1 < bfX && bfX < tilemapW && -1 < bfY && bfY < tilemapH)
-                {
-                    s = sectors[bfX+bfY*tilemapW];
-                    if (s.fx || s.fy) {
-                        int texX = int(floorX)%32;
-                        int texY = int(floorY)%32;
+                if (sectors[last_sec].c.w != 0)
+                    sectorDraw(fb, fbPitch, flats, ceil_line, ceil_target, frameH,
+                       sectors[last_sec].c, abs(posZ-sectors[last_sec].c.z)/32.0 * (furthestDist / 2.0),
+                       posX, posY, diffX, diffY, x);
 
-                        Uint32 color = getPixel(flats,
-                            32*s.fx + texX,
-                            32*s.fy + texY);
-                        if ((color & 0x00FFFFFFu) != FLATS_COLORKEY) {
-                            color = fadepixel(color, rowDistance);
-                            int fby = floor_line;
-                            if (fby >= 0 && fby < frameH)
-                                fb[fby * fbPitch + x] = color;
-                        }
-                    }
-                }
 
-                floor_line++;
+                if (sectors[last_sec].f.w != 0)
+                    sectorDraw(fb, fbPitch, flats, floor_line, floor_target, frameH,
+                       sectors[last_sec].f, abs(posZ-sectors[last_sec].f.z)/32.0 * (furthestDist / 2.0),
+                       posX, posY, diffX, diffY, x);
             }
 
-            while (frameH/2+1 > ceil_line && ceil_line > -1 ) {
-                int p = abs(frameH/2-ceil_line);
-                rowDistance = (ceil_height - posZ)/32.0 * (furthestDist / 2.0) / p;
-                floorX = (posX + rowDistance * diffX);
-                floorY = (posY + rowDistance * diffY);
-                bfX = floorX / tilesize;
-                bfY = floorY / tilesize;
-
-                if (-1 < bfX && bfX < tilemapW && -1 < bfY && bfY < tilemapH) {
-                    s = sectors[bfX+bfY*tilemapW];
-                    if (s.cx || s.cy) {
-                        int texX = int(floorX)%32;
-                        int texY = int(floorY)%32;
-
-                        Uint32 color = getPixel(flats,
-                            32*s.cx + texX,
-                            32*s.cy + texY);
-                        if ((color & 0x00FFFFFFu) != FLATS_COLORKEY) {
-                            color = fadepixel(color, rowDistance);
-                            int fby = ceil_line;
-                            if (fby >= 0 && fby < frameH)
-                                fb[fby * fbPitch + x] = color;
-                        }
-                    }
-                }
-
-                ceil_line--;
-            }
             //cout << "line " << x <<" draw good\n";
         }
 
@@ -2303,6 +2240,8 @@ int main(int argc, char* argv[])
                     }
                     else {driving = -1; lockMouse = true;}
                 }
+                if (e.key.key == SDLK_V)
+                    cout << "take a break." << endl;
                 if (e.key.key == SDLK_Z && driving != -1) consists[driving].switchCab();
                 if (e.key.key == SDLK_X && driving != -1) consists[driving].signalling = !consists[driving].signalling;
                 if (e.key.key == SDLK_C && driving != -1) consists[driving].autodrive = !consists[driving].autodrive;
@@ -2531,22 +2470,15 @@ int main(int argc, char* argv[])
                     }
                 }
             }
-            if (mH <= 10) {
+            if (mH-posZ <= 10-32) {
                 posX = newX;
                 posY = newY;
-            }
-        }
-
-        int mH = -128, bx, by;
-        for (int dx = -2; dx < 3; dx+=4) {
-            for (int dy = -2; dy < 3; dy+=4) {
-                bx = (posX+dx)/tilesize; by = (posY+dy)/tilesize;
-                if (0 <= bx && bx < tilemapW && 0 <= by && by < tilemapH) {
-                    if (sectors[bx+by*tilemapW].fx || sectors[bx+by*tilemapW].fy) mH = max(mH, sectors[bx+by*tilemapW].fh);
+                int camSec = findSectorPrecise(posX, posY, lines, tilemap);
+                if (camSec > 0 && sectors[camSec].defined) {
+                    posZ = sectors[camSec].f.z+32;
                 }
             }
         }
-        posZ = mH + 32;
 
         // track sequencer
         //string zzz = "";

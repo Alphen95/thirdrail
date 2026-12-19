@@ -1,0 +1,5 @@
+[name] test
+[texture] sprites.png walls
+[texture] flats.png flats
+[texture] skybox.png skybox
+[map] world.amf testmap walls flats skybox

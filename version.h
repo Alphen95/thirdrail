@@ -4,7 +4,7 @@
 namespace AutoVersion{
 
 	//Date Version Types
-	static const char DATE[] = "14";
+	static const char DATE[] = "19";
 	static const char MONTH[] = "12";
 	static const char YEAR[] = "2026";
 	static const char UBUNTU_VERSION_STYLE[] =  "26.12";
@@ -16,14 +16,14 @@ namespace AutoVersion{
 	//Standard Version Type
 	static const long MAJOR  = 0;
 	static const long MINOR  = 0;
-	static const long BUILD  = 188;
-	static const long REVISION  = 26;
+	static const long BUILD  = 269;
+	static const long REVISION  = 428;
 
 	//Miscellaneous Version Types
-	static const long BUILDS_COUNT  = 32;
-	#define RC_FILEVERSION 0,0,188,26
-	#define RC_FILEVERSION_STRING "0, 0, 188, 26\0"
-	static const char FULLVERSION_STRING [] = "0.0.188.26";
+	static const long BUILDS_COUNT  = 257;
+	#define RC_FILEVERSION 0,0,269,428
+	#define RC_FILEVERSION_STRING "0, 0, 269, 428\0"
+	static const char FULLVERSION_STRING [] = "0.0.269.428";
 
 	//These values are to keep track of your versioning state, don't modify them.
 	static const long BUILD_HISTORY  = 0;

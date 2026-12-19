@@ -37,7 +37,7 @@
 			<Add option="-lSDL3_mixer.dll" />
 			<Add directory="x86_64-w64-mingw32/lib" />
 		</Linker>
-		<Unit filename="sdltrains.cpp" />
+		<Unit filename="thirdrail.cpp" />
 		<Unit filename="version.h" />
 		<Extensions>
 			<AutoVersioning>

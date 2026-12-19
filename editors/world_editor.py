@@ -14,8 +14,10 @@ pos = [0, 0]
 scale = 2
 sW, sH = screen.get_size()
 
-textures = pg.image.load("sprites.png").convert_alpha()
-flats = pg.image.load("flats.png").convert_alpha()
+base_dir = "leninsk/"
+
+textures = pg.image.load(base_dir+"sprites.png").convert_alpha()
+flats = pg.image.load(base_dir+"flats.png").convert_alpha()
 
 flatW, flatH = [int(i//32) for i in flats.get_size()]
 texW, texH = [int(i) for i in textures.get_size()]
@@ -29,8 +31,10 @@ worldW = 512
 worldH = 512
 tilesize = 32
 
-curfloor = [0,  0,  0]
-curceil = [64,  0,  0]
+cursec = [0, 
+          0, 0,
+          0, 0, 0, 0, 0, 0,
+          0, 0, 0, 0, 0, 0,]
 cursig = [0, -1, 0, [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]
 
 def translate(base, player):
@@ -48,19 +52,33 @@ def line_distance(p0, p1, p2):
     return abs((y2-y1)*x0 - (x2-x1)*y0 + x2*y1 - y2*x1)/((y2 - y1)**2 + (x2 - x1)**2)**0.5
 
 readfile = None
-with open("world.json", encoding="utf-8") as f:
+with open(base_dir+"world.json", encoding="utf-8") as f:
     readfile = json.loads(f.read())
 
+
+
 lines = readfile["lines"]
-floors = readfile["floor"]
-ceilings = readfile["ceil"]
+sectors = readfile["sectors"]
 filetracks = readfile["tracks"]
 signal_stuff = readfile["signals"]
 tracks = {0:"not_a_track"}
 routes = readfile["routes"]
+#lines = []
 
 global_moveX = 0
 global_moveY = 0
+'''
+for line in tlines:
+    lines.append(
+        [
+            line[0][0], line[0][1],
+            line[1][0], line[1][1],
+            line[2], line[3], -1, -1,
+            line[4][0], line[4][1], line[4][2], line[4][3], 
+            line[5], line[6], line[7], line[8], line[9]
+        ]
+    )
+'''
 
 for track in filetracks:
     tracks[int(track)] = filetracks[track]
@@ -80,26 +98,13 @@ print("mt:", mintrack)
 copied = [0, 0, [0, 0, 0, 0], True]
 
 for i, line in enumerate(lines):
-    lines[i][0][0] += 32*global_moveX
-    lines[i][1][0] += 32*global_moveX
-    lines[i][0][1] += 32*global_moveY
-    lines[i][1][1] += 32*global_moveY
+    lines[i][0] += 32*global_moveX
+    lines[i][1] += 32*global_moveX
+    lines[i][2] += 32*global_moveY
+    lines[i][3] += 32*global_moveY
     #if lines[i][0][0] >= 50*32: lines[i][0][0] += 32*12 #135
     #if lines[i][1][0] >= 50*32: lines[i][1][0] += 32*12
-    if line[3] == 0: print(i)
-
-
-new_floor = {}
-for i in floors:
-    x, y = map(int, i.split(":"))
-    if 0 <= x+global_moveX <= worldW and 0 <= x+global_moveY <= worldH:
-        new_floor[f"{x+global_moveX}:{y+global_moveY}"] = floors[i]
-        
-new_ceil = {}
-for i in ceilings:
-    x, y = map(int, i.split(":"))
-    if 0 <= x+global_moveX <= worldW and 0 <= x+global_moveY <= worldH:
-        new_ceil[f"{x+global_moveX}:{y+global_moveY}"] = ceilings[i]
+    #if line[3] == 0: print(i)
 
         
 new_signal = {}
@@ -108,8 +113,6 @@ for i in signal_stuff:
     if 0 <= x+global_moveX <= worldW and 0 <= x+global_moveY <= worldH:
         new_signal[f"{x+global_moveX}:{y+global_moveY}"] = signal_stuff[i]
 
-floors = new_floor
-ceilings = new_ceil
 signal_stuff = new_signal
 
 #for i in range(3):
@@ -128,7 +131,6 @@ old_m_pos = (0,0)
 
 while working:
     if sel_linedef == -1 and mode == "lines": edit_choice = -1
-    if mode in ["floors", "ceilings"] : sel_linedef = -1
     uni = ""
     scroll = 0
 
@@ -163,21 +165,17 @@ while working:
         for j in range(-20, 20):
             bX = int(pX + i)
             bY = int(pY + j)
-            curdict = floors if mode != "ceilings" else ceilings
+            curdict = sectors
             if f"{bX}:{bY}" in curdict:
-                h, texX, texY = curdict[f"{bX}:{bY}"]
-                if texX > 0 or texY > 0:
-                    tex = pg.transform.rotate(flats.subsurface(32*texX,32*texY,32,32),90)
-                    screen.blit(pg.transform.scale_by(tex, scale), (
-                        (sW/2 + ( tilesize*j-pos[1]%tilesize)*scale, 
-                         sH/2 + (-tilesize*i+pos[0]%tilesize-tilesize)*scale)
-                        ))
-                    if keys[pg.K_h] and mode in ["ceilings", "floors"]:
-                        t = bigfont.render(str(h), True, "white", "black")
-                        screen.blit(t, (
-                            (sW/2 + ( tilesize*j-pos[1]%tilesize)*scale + 32 - t.get_width()/2, 
-                             sH/2 + (-tilesize*i+pos[0]%tilesize-tilesize)*scale + 32 - t.get_height()/2)
-                            ))
+                screen.blit(pg.transform.scale_by(flats.subsurface(0, 0 ,32,32), scale), (
+                    (sW/2 + ( tilesize*j-pos[1]%tilesize)*scale, 
+                        sH/2 + (-tilesize*i+pos[0]%tilesize-tilesize)*scale)
+                    ))
+                t = bigfont.render(str(curdict[f"{bX}:{bY}"][0]), True, "white", "black")
+                screen.blit(t, (
+                    (sW/2 + ( tilesize*j-pos[1]%tilesize)*scale + 32 - t.get_width()/2, 
+                        sH/2 + (-tilesize*i+pos[0]%tilesize-tilesize)*scale + 32 - t.get_height()/2)
+                    ))
 
             if mode == "signals":
                 if f"{bX}:{bY}" in signal_stuff:
@@ -209,19 +207,19 @@ while working:
     for i in range(len(lines)):
         line = lines[i]
 
-        a = translate(line[0], pos)
-        b = translate(line[1], pos)
+        a = translate([line[0], line[1]], pos)
+        b = translate([line[2], line[3]], pos)
 
         pg.draw.line(screen, "yellow" if sel_linedef == i and mode == "lines" else "white", a, b, 2)
         t = bigfont.render(str(i), True, "white", "black")
         if mode == "lines" and sel_linedef == i:
-            dx = line[1][0] - line[0][0]
-            dy = line[1][1] - line[0][1]
+            dx = line[2] - line[0]
+            dy = line[3] - line[1]
             dl = (dx**2 + dy**2)**0.5+1
             dx/=dl
             dy/=dl
-            c = translate([(line[1][0] + line[0][0])/2, (line[1][1] + line[0][1])/2], pos)
-            d = translate([(line[1][0] + line[0][0])/2+dy*4*scale, (line[1][1] + line[0][1])/2-dx*4*scale], pos)
+            c = translate([(line[2] + line[0])/2, (line[3] + line[1])/2], pos)
+            d = translate([(line[2] + line[0])/2+dy*4*scale, (line[3] + line[1])/2-dx*4*scale], pos)
 
             pg.draw.line(screen, "yellow", c, d, 2)
         elif mode == "lines": screen.blit(t, ((a[0]+b[0])/2-t.get_width()/2, (a[1]+b[1])/2-t.get_height()/2))
@@ -273,19 +271,14 @@ while working:
     if m_btn[0] and creating_line == 0 and not chose_ld and m_pos[0] < sW-150 and mode == "tracks":
         sel_linedef = -1
 
-    if (m_btn[0] or m_btn[2]) and m_pos[0] < sW-150 and mode == "floors":
+    if (m_btn[0] or m_btn[1] or m_btn[2]) and m_pos[0] < sW-150 and mode == "sectors":
         bX, bY = [int(i//tilesize) for i in detranslate(m_pos, pos)]
 
         if 0 <= bX < worldW and 0 <= bY < worldH:
-            if m_btn[0]: floors[f"{bX}:{bY}"] = [curfloor[0], curfloor[1], curfloor[2]]
-            if m_btn[2] and f"{bX}:{bY}" in floors: floors.pop(f"{bX}:{bY}")
-
-    if (m_btn[0] or m_btn[2]) and m_pos[0] < sW-150 and mode == "ceilings":
-        bX, bY = [int(i//tilesize) for i in detranslate(m_pos, pos)]
-
-        if 0 <= bX < worldW and 0 <= bY < worldH:
-            if m_btn[0]: ceilings[f"{bX}:{bY}"] = [curceil[0], curceil[1], curceil[2]]
-            if m_btn[2] and f"{bX}:{bY}" in ceilings: ceilings.pop(f"{bX}:{bY}")
+            if m_btn[0]: sectors[f"{bX}:{bY}"] = copy.deepcopy(cursec)
+            if m_btn[1] and f"{bX}:{bY}" in sectors: 
+                cursec = copy.deepcopy(sectors[f"{bX}:{bY}"])
+            if m_btn[2] and f"{bX}:{bY}" in sectors: sectors.pop(f"{bX}:{bY}")
 
             
     if (m_btn[0] or m_btn[1] or m_btn[2]) and m_pos[0] < sW-200 and mode == "signals":
@@ -322,166 +315,79 @@ while working:
     if sel_linedef != -1 and mode == "lines" and creating_line == 0:
         pg.draw.rect(screen, "gray", (sW-200, 0, 200, sH))
 
-        names = ["x1:", "y1:", "x2:", "y2:", "z:", "h:", "tX:", "tY:", "tW:", "tH:", "texOff", "tile:", "trans:", "2side:", "sig:"]
+        names = ["x1:", "y1:", "x2:", "y2:", "z:", "h:", "fSec", "bSec", "tX:", "tY:", "tW:", "tH:", "texOff", "tile:", "trans:", "2side:", "sig:"]
         line = lines[sel_linedef]
 
-        for i, e in enumerate(line[0]+line[1]+line[2:4]+line[4]+line[5:]):
+        for i, e in enumerate(line):
             if i == edit_choice:
                 if 0 <= edit_choice <= 3:
                     sp = 1 if not keys[pg.K_LSHIFT] else int(tilesize/2)
 
                     if keys[pg.K_LSHIFT]:
-                        lines[sel_linedef][int(edit_choice/2)][0] = round(lines[sel_linedef][int(edit_choice/2)][0]/(tilesize/2))*(tilesize/2)
-                        lines[sel_linedef][int(edit_choice/2)][1] = round(lines[sel_linedef][int(edit_choice/2)][1]/(tilesize/2))*(tilesize/2)
+                        lines[sel_linedef][int(i/2)*2  ] = round(lines[sel_linedef][int(i/2)*2  ]/(tilesize/2))*(tilesize/2)
+                        lines[sel_linedef][int(i/2)*2+1] = round(lines[sel_linedef][int(i/2)*2+1]/(tilesize/2))*(tilesize/2)
                     
-                    if keydowns[pg.K_UP   ]: lines[sel_linedef][int(edit_choice/2)][0] += sp
-                    if keydowns[pg.K_DOWN ]: lines[sel_linedef][int(edit_choice/2)][0] -= sp
-                    if keydowns[pg.K_LEFT ]: lines[sel_linedef][int(edit_choice/2)][1] -= sp
-                    if keydowns[pg.K_RIGHT]: lines[sel_linedef][int(edit_choice/2)][1] += sp
+                    if keydowns[pg.K_UP   ]: lines[sel_linedef][int(i/2)*2+0] += sp
+                    if keydowns[pg.K_DOWN ]: lines[sel_linedef][int(i/2)*2+0] -= sp
+                    if keydowns[pg.K_LEFT ]: lines[sel_linedef][int(i/2)*2+1] -= sp
+                    if keydowns[pg.K_RIGHT]: lines[sel_linedef][int(i/2)*2+1] += sp
 
-                    if line[int(edit_choice/2)][0] < 0: lines[sel_linedef][int(edit_choice/2)][0] = 0
-                    if line[int(edit_choice/2)][1] < 0: lines[sel_linedef][int(edit_choice/2)][1] = 0
 
-                    for char in uni:
-                        if char in "0123456789":
-                            lines[sel_linedef][int(edit_choice/2)][i%2] *= 10
-                            lines[sel_linedef][int(edit_choice/2)][i%2] += int(char)
-                            
-                    if keydowns[pg.K_BACKSPACE]:
-                        lines[sel_linedef][int(edit_choice/2)][i%2] = int(lines[sel_linedef][int(edit_choice/2)][i%2] / 10)
-                elif i == 4:
-
-                    for char in uni:
-                        if char in "0123456789":
-                            lines[sel_linedef][2] *= 10
-                            lines[sel_linedef][2] += int(char)
-                        if char == "-" or char == "_": lines[sel_linedef][2] *= -1
-                            
-                    if keydowns[pg.K_BACKSPACE]: lines[sel_linedef][2] = int(lines[sel_linedef][2] / 10)
-                elif i == 5:
-
-                    for char in uni:
-                        if char in "0123456789":
-                            lines[sel_linedef][3] *= 10
-                            lines[sel_linedef][3] += int(char)
-                            
-                    if keydowns[pg.K_BACKSPACE]: lines[sel_linedef][3] = int(lines[sel_linedef][3] / 10)
-                elif i == 10:
-
-                    for char in uni:
-                        if char in "0123456789":
-                            lines[sel_linedef][5] *= 10
-                            lines[sel_linedef][5] += int(char)
-                            
-                    if keydowns[pg.K_BACKSPACE]: lines[sel_linedef][5] = int(lines[sel_linedef][5] / 10)
-
-                elif (i < 13):
-                    for char in uni:
-                        if char in "0123456789":
-                            lines[sel_linedef][4][i-6] *= 10
-                            lines[sel_linedef][4][i-6] += int(char)
-                            
-                    if keydowns[pg.K_BACKSPACE]: lines[sel_linedef][4][i-6] = int(lines[sel_linedef][4][i-6] / 10)
-
-                    if lines[sel_linedef][4][0] + lines[sel_linedef][4][2] >= texW:
-                        if i == 6: lines[sel_linedef][4][0] = texW - lines[sel_linedef][4][2]
-                        if i == 8: lines[sel_linedef][4][2] = texW - lines[sel_linedef][4][0]
+                for char in uni:
+                    if char in "0123456789":
+                        lines[sel_linedef][i] *= 10
+                        lines[sel_linedef][i] += int(char)
+                    if char == "-" or char == "_" and i < 8: lines[sel_linedef][i] *= -1
                         
-                    if lines[sel_linedef][4][1] + lines[sel_linedef][4][3] >= texH:
-                        if i == 7: lines[sel_linedef][4][1] = texH - lines[sel_linedef][4][3]
-                        if i == 9: lines[sel_linedef][4][3] = texH - lines[sel_linedef][4][1]
-                else:
-                    for char in uni:
-                        if char in "0123456789":
-                            lines[sel_linedef][i-5] *= 10
-                            lines[sel_linedef][i-5] += int(char)
-                            
-                    if keydowns[pg.K_BACKSPACE]: lines[sel_linedef][i-5] = int(lines[sel_linedef][i-5] / 10)
+                if keydowns[pg.K_BACKSPACE]: lines[sel_linedef][i] = int(lines[sel_linedef][i] / 10)
 
-                
+                for j in [0,1,2,3]:
+                    if line[j] < 0: lines[sel_linedef][j] = 0
 
+                if lines[sel_linedef][8] + lines[sel_linedef][10] >= texW:
+                    lines[sel_linedef][10] = texW - lines[sel_linedef][8]
+                    
+                if lines[sel_linedef][9] + lines[sel_linedef][11] >= texW:
+                    lines[sel_linedef][11] = texW - lines[sel_linedef][9]
 
             screen.blit(bigfont.render(names[i], True, "black"), (sW-200+10, 10+30*i))
             t = bigfont.render(" "+str(e)+" ", True, "white" if edit_choice != i else "black", "black" if edit_choice != i else "white")
             r = pg.draw.rect(screen, "black" if edit_choice != i else "white",(sW-200+40, 10+30*i,150,bigfont.get_height()))
             screen.blit(t, (sW-200+190-t.get_width(), 10+30*i))
             if 0 <= m_pos[0]-r[0] <= r[2] and 0 <= m_pos[1]-r[1] <= r[3] and m_btn[0]:
-                if   i == 11: lines[sel_linedef][6] = not lines[sel_linedef][6]
-                elif i == 12: lines[sel_linedef][7] = not lines[sel_linedef][7]
-                elif i == 13: lines[sel_linedef][8] = not lines[sel_linedef][8]
+                if type(lines[sel_linedef][i]) == bool:
+                    lines[sel_linedef][i] = not lines[sel_linedef][i]
                 else: edit_choice = i if edit_choice != i else -1
 
         try:
-            tex = pg.transform.scale_by(textures.subsurface(line[4]).convert_alpha(), 2)
+            tex = pg.transform.scale_by(textures.subsurface(line[8:12]).convert_alpha(), 2)
             screen.blit(tex, (sW/2 - tex.get_width()/2, sH-tex.get_height()-10))
         except: pass
     
-    if mode == "floors":
+    if mode == "sectors":
         pg.draw.rect(screen, "gray", (sW-150, 0, 150, sH))
-        names = ["h:", "texX:", "texY:"]
+        names = ["id:", "z", "h", "fx", "fy", "fw", "fh", "fdx", "fdy", "cx", "cy", "cw", "ch", "cdx", "cdy"]
 
-        for i, e in enumerate(curfloor):
+        for i, e in enumerate(names):
             if i == edit_choice:
-                if i == 0:
-                    for char in uni:
-                        if char in "0123456789":
-                            curfloor[0] *= 10
-                            curfloor[0] += int(char)
-                        if char == "-" or char == "_": curfloor[0] *= -1
-                    if keydowns[pg.K_BACKSPACE]: curfloor[0] = int(curfloor[0] / 10)
-                if i in [1, 2]:
-                    for char in uni:
-                        if char in "0123456789":
-                            curfloor[i] *= 10
-                            curfloor[i] += int(char)
-
-                        if curfloor[i] > [0, flatW, flatH][i]: curfloor[i] = [0, flatW, flatH][i]-1
-                    if keydowns[pg.K_BACKSPACE]: curfloor[i] = int(curfloor[i] / 10)
+                for char in uni:
+                    if char in "0123456789":
+                        cursec[i] *= 10
+                        cursec[i] += int(char)
+                    if char == "-" or char == "_" and i < 2: cursec[i] *= -1
+                if keydowns[pg.K_BACKSPACE]: cursec[i] = int(cursec[i] / 10)
 
             screen.blit(bigfont.render(names[i], True, "black"), (sW-150+10, 10+30*i))
-            t = bigfont.render(" "+str(e)+" ", True, "white" if edit_choice != i else "black", "black" if edit_choice != i else "white")
+            t = bigfont.render(" "+str(cursec[i])+" ", True, "white" if edit_choice != i else "black", "black" if edit_choice != i else "white")
             r = pg.draw.rect(screen, "black" if edit_choice != i else "white",(sW-150+50, 10+30*i,90,bigfont.get_height()))
             screen.blit(t, (sW-150+140-t.get_width(), 10+30*i))
             if 0 <= m_pos[0]-r[0] <= r[2] and 0 <= m_pos[1]-r[1] <= r[3]:
                 if m_btn[0]:
                     edit_choice = i if edit_choice != i else -1
-                if scroll != 0 and i > 0:
-                    curfloor[i] += scroll
-                    if curfloor[i] > [0, flatW, flatH][i]: curfloor[i] = [0, flatW, flatH][i]-1
-                    if curfloor[i] < 0: curfloor[i] = 0
-    if mode == "ceilings":
-        pg.draw.rect(screen, "gray", (sW-150, 0, 150, sH))
-        names = ["h:", "texX:", "texY:"]
-
-        for i, e in enumerate(curceil):
-            if i == edit_choice:
-                if i == 0:
-                    for char in uni:
-                        if char in "0123456789":
-                            curceil[0] *= 10
-                            curceil[0] += int(char)
-                        if char == "-" or char == "_": curceil[0] *= -1
-                    if keydowns[pg.K_BACKSPACE]: curceil[0] = int(curceil[0] / 10)
-                if i in [1, 2]:
-                    for char in uni:
-                        if char in "0123456789":
-                            curceil[i] *= 10
-                            curceil[i] += int(char)
-
-                        if curceil[i] > [0, flatW, flatH][i]: curceil[i] = [0, flatW, flatH][i]-1
-                    if keydowns[pg.K_BACKSPACE]: curceil[i] = int(curceil[i] / 10)
-
-            screen.blit(bigfont.render(names[i], True, "black"), (sW-150+10, 10+30*i))
-            t = bigfont.render(" "+str(e)+" ", True, "white" if edit_choice != i else "black", "black" if edit_choice != i else "white")
-            r = pg.draw.rect(screen, "black" if edit_choice != i else "white",(sW-150+50, 10+30*i,90,bigfont.get_height()))
-            screen.blit(t, (sW-150+140-t.get_width(), 10+30*i))
-            if 0 <= m_pos[0]-r[0] <= r[2] and 0 <= m_pos[1]-r[1] <= r[3]:
-                if m_btn[0]:
-                    edit_choice = i if edit_choice != i else -1
-                if scroll != 0 and i > 0:
-                    curfloor[i] += scroll
-                    if curfloor[i] > [0, flatW, flatH][i]: curfloor[i] = [0, flatW, flatH][i]-1
-                    if curfloor[i] < 0: curfloor[i] = 0
+                #if scroll != 0 and i > 0:
+                #    curfloor[i] += scroll
+                #    if curfloor[i] > [0, flatW, flatH][i]: curfloor[i] = [0, flatW, flatH][i]-1
+                #    if curfloor[i] < 0: curfloor[i] = 0
 
     if sel_linedef != -1 and mode == "tracks" and creating_line == 0:
         pg.draw.rect(screen, "gray", (sW-150, 0, 200, sH))
@@ -558,13 +464,19 @@ while working:
     ## second keyboard block
 
     if keydowns[pg.K_f] and mode == "lines" and 0 <= sel_linedef < len(lines):
-        a, b = lines[sel_linedef][1], lines[sel_linedef][0] 
-        lines[sel_linedef][0], lines[sel_linedef][1] = a, b
+        lines[sel_linedef][0], lines[sel_linedef][2]  = lines[sel_linedef][2], lines[sel_linedef][0] 
+        lines[sel_linedef][1], lines[sel_linedef][3]  = lines[sel_linedef][3], lines[sel_linedef][1] 
 
     if keydowns[pg.K_n] and mode == "lines" and creating_line == 0:
         sel_linedef = len(lines)
         creating_line = 1
-        lines.append([[0,0], [0,0], 0, 0, [0, 0, 0, 0], 0, True, False, False, 0])
+        lines.append([
+             0,  0,  0,  0,      # xyxy
+             0,  0, -1, -1,      # zh frontSec backSec 
+             0,  0,  0,  0,      # texture map
+             0,                  # texture offset
+             True, False, False, # tiled (repeat), transparent
+             0])
         
     if keydowns[pg.K_n] and mode == "tracks" and creating_line == 0:
         sel_linedef = mintrack
@@ -589,17 +501,11 @@ while working:
     if keys[pg.K_LCTRL] and keydowns[pg.K_c]:
         copied = [0, 0, [0, 0, 0, 0], True, False, False]
         if sel_linedef != -1:
-            copied = copy.deepcopy(lines[sel_linedef][2:])
+            copied = copy.deepcopy(lines[sel_linedef][4:])
 
-    if keys[pg.K_LCTRL] and keydowns[pg.K_v] and sel_linedef != -1:
-        lines[sel_linedef][2] = copied[0]
-        lines[sel_linedef][3] = copied[1]
-        lines[sel_linedef][4] = copied[2]
-        lines[sel_linedef][5] = copied[3]
-        lines[sel_linedef][6] = copied[4]
-        lines[sel_linedef][7] = copied[5]
-        lines[sel_linedef][8] = copied[6]
-        lines[sel_linedef][9] = copied[7]
+    if keys[pg.K_LCTRL] and keydowns[pg.K_v] and sel_linedef != -1 and mode == "lines":
+        for e, i in enumerate(copied):
+            lines[sel_linedef][4+e] = i
 
     if keydowns[pg.K_ESCAPE]:
         if creating_line > 0:
@@ -615,7 +521,8 @@ while working:
 
     if creating_line > 0 and mode == "lines":
         wp = detranslate(m_pos, pos)
-        lines[sel_linedef][creating_line-1] = wp
+        lines[sel_linedef][creating_line*2-2] = wp[0]
+        lines[sel_linedef][creating_line*2-1] = wp[1]
         
         if m_btn[0]:
             creating_line += 1
@@ -649,7 +556,8 @@ while working:
 
     if keydowns[pg.K_TAB] and creating_line == 0:
         edit_choice = -1
-        mode = {"lines":"floors", "floors": "ceilings", "ceilings": "tracks", "tracks":"signals", "signals": "lines"}[mode]
+        sel_linedef = -1
+        mode = {"lines":"sectors", "sectors": "tracks", "tracks":"signals", "signals": "lines"}[mode]
 
     screen.blit(bigfont.render(f"Mode: {mode}", True, "white", "black"), (10, 10))
 
@@ -671,8 +579,8 @@ for e, i in enumerate(tracks):
         tracks[i][4],
     ]
 
-with open("world.json", "w", encoding="utf-8") as f:
-    f.write(json.dumps({"lines":lines, "floor": floors, "ceil": ceilings, "tracks": simpled_tracks, "signals":signal_stuff, "routes": routes}))
+with open(base_dir+"world.json", "w", encoding="utf-8") as f:
+    f.write(json.dumps({"lines":lines, "sectors": sectors, "tracks": simpled_tracks, "signals":signal_stuff, "routes": routes}))
 
 for sigpos in signal_stuff:
     signal = signal_stuff[sigpos]
@@ -682,42 +590,44 @@ for sigpos in signal_stuff:
         ang = math.radians(180+90*signal[2])
         rsin, rcos = math.sin(ang), math.cos(ang)
         lines.append([
-            [(bX+0.5)*tilesize-rsin*12.1+rcos*2, (bY+0.5)*tilesize-rcos*12.1+rsin*2],
-            [(bX+0.5)*tilesize-rsin*15.9+rcos*2, (bY+0.5)*tilesize-rcos*15.9+rsin*2],
-            0, 16,
-            [144, 148, 8, 16], 0,
+            (bX+0.5)*tilesize-rsin*12.1+rcos*2, (bY+0.5)*tilesize-rcos*12.1+rsin*2,
+            (bX+0.5)*tilesize-rsin*15.9+rcos*2, (bY+0.5)*tilesize-rcos*15.9+rsin*2,
+            0, 16, 0, 0,
+            144, 148, 8, 16, 0,
             False, True, True,
             signal[0]
         ])
         lines.append([
-            [(bX+0.5)*tilesize-rsin*15.9-rcos*2, (bY+0.5)*tilesize-rcos*15.9-rsin*2],
-            [(bX+0.5)*tilesize-rsin*12.1-rcos*2, (bY+0.5)*tilesize-rcos*12.1-rsin*2],
-            0, 16, [136, 148, 8, 16], 0, False, True, True, 0
+            (bX+0.5)*tilesize-rsin*15.9-rcos*2, (bY+0.5)*tilesize-rcos*15.9-rsin*2,
+            (bX+0.5)*tilesize-rsin*12.1-rcos*2, (bY+0.5)*tilesize-rcos*12.1-rsin*2,
+            0, 16, 0, 0, 136, 148, 8, 16, 0, False, True, True, 0
         ])
         lines.append([
-            [(bX+0.5)*tilesize-rsin*15.9-rcos*2, (bY+0.5)*tilesize-rcos*15.9-rsin*2],
-            [(bX+0.5)*tilesize-rsin*15.9+rcos*2, (bY+0.5)*tilesize-rcos*15.9+rsin*2],
-            0, 16, [136, 148, 8, 16], 0, False, True, True, 0
+            (bX+0.5)*tilesize-rsin*15.9-rcos*2, (bY+0.5)*tilesize-rcos*15.9-rsin*2,
+            (bX+0.5)*tilesize-rsin*15.9+rcos*2, (bY+0.5)*tilesize-rcos*15.9+rsin*2,
+            0, 16, 0, 0, 136, 148, 8, 16, 0, False, True, True, 0
         ])
         lines.append([
-            [(bX+0.5)*tilesize-rsin*12.1+rcos*2, (bY+0.5)*tilesize-rcos*12.1+rsin*2],
-            [(bX+0.5)*tilesize-rsin*12.1-rcos*2, (bY+0.5)*tilesize-rcos*12.1-rsin*2],
-            0, 16, [136, 148, 8, 16], 0, False, True, True, 0
+            (bX+0.5)*tilesize-rsin*12.1+rcos*2, (bY+0.5)*tilesize-rcos*12.1+rsin*2,
+            (bX+0.5)*tilesize-rsin*12.1-rcos*2, (bY+0.5)*tilesize-rcos*12.1-rsin*2,
+            0, 16, 0, 0, 136, 148, 8, 16, 0, False, True, True, 0
         ])
 
     
-with open("world.amf", "w", encoding="utf-8") as f:
+with open(base_dir+"world.amf", "w", encoding="utf-8") as f:
     f.write("[amf_header]\n")
     scale = 1
     for line in lines:
         if (len(line) < 10): print(line)
         f.write("[line]\n")
-        f.write(f"{line[0][0]*scale} {line[0][1]*scale}\n")
-        f.write(f"{line[1][0]*scale} {line[1][1]*scale}\n")
-        f.write(f"{int(line[2]*scale)} {int(line[3]*scale)}\n")
-        f.write(f"{line[4][0]} {line[4][1]} {line[4][2]} {line[4][3]}\n")
-        f.write(f"{int(line[5])} {int(line[6])}  {int(line[7])}  {int(line[8])}\n")
-        f.write(f"{int(line[9])}\n")
+        f.write(f"{line[0]*scale} {line[1]*scale}\n")
+        f.write(f"{line[2]*scale} {line[3]*scale}\n")
+        for e, i in enumerate(line[4:]):
+            f.write(f"{int(i)} ")
+            if (e+1)%4==0: f.write("\n")
+        f.write("\n")
+
+    f.write("\n")
 
     for track_id in simpled_tracks:
         line = simpled_tracks[track_id]
@@ -728,18 +638,13 @@ with open("world.amf", "w", encoding="utf-8") as f:
         f.write(f"{line[3][0]} {line[3][1]}\n")
         f.write(f"{int(line[4])}\n")
         
-    f.write("[tiles]\n")
-    for i in range(worldW):
-        for j in range(worldH):
-            fh, fx, fy, ch, cx, cy = 0, 0, 0, 0, 0, 0
-
-            if f"{i}:{j}" in floors:
-                fh, fx, fy = floors[f"{i}:{j}"]
-            if f"{i}:{j}" in ceilings:
-                ch, cx, cy = ceilings[f"{i}:{j}"]
-            if fx+fy+cx+cy > 0:
-                f.write(f"{i} {j} {fh} {fx} {fy} {ch} {cx} {cy}\n")
-    f.write("-1 -1 0 0 0 0 0 0\n")
+    f.write("[sectors]\n")
+    for sid in sectors:
+        sect = sectors[sid]
+        f.write(f"{sect[0]} {sect[1]} {sect[2]}\n")
+        f.write(f"{sect[ 3]} {sect[ 4]} {sect[ 5]} {sect[ 6]} {sect[ 7]} {sect[ 8]}\n")
+        f.write(f"{sect[ 9]} {sect[10]} {sect[11]} {sect[12]} {sect[13]} {sect[14]}\n")
+    f.write("-1\n")
                 
     f.write("[signals]\n")
     for i in range(worldW):
